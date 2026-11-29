@@ -574,10 +574,14 @@ verify_deployed_backend() {
 ensure_pnpm() {
   if ! command -v pnpm >/dev/null 2>&1; then
     log_debug "pnpm not on PATH — running corepack enable once"
-    corepack enable
-  else
-    log_debug "pnpm already on PATH — skip corepack enable"
+    corepack enable >/dev/null 2>&1 || true
   fi
+  if ! command -v pnpm >/dev/null 2>&1; then
+    log_err "pnpm is not available in this shell and corepack could not provide it"
+    log_err "Install pnpm (npm i -g pnpm) or run the deploy from a shell where it is on the PATH"
+    return 1
+  fi
+  log_debug "pnpm ready: $(command -v pnpm)"
 }
 
 # ============================================================
@@ -717,9 +721,9 @@ run_checks() {
       if [[ "$DEPLOY_FRONTEND" == "true" ]]; then
         log_phase "FRONTEND CHECKS"
         run_cmd "Frontend: lint" \
-          "cd $FRONTEND_DIR && pnpm run lint"
+          "cd $FRONTEND_DIR && ensure_pnpm && pnpm run lint"
         run_cmd "Frontend: unit tests (vitest --run)" \
-          "cd $FRONTEND_DIR && pnpm exec vitest --run"
+          "cd $FRONTEND_DIR && ensure_pnpm && pnpm exec vitest --run"
       fi
       ;;
 
