@@ -34,6 +34,11 @@ FRONTEND_ARTIFACT_SOURCE="front/dist"
 # not include it: the browser would block every call to the API.
 FRONTEND_PUBLIC_URL=""
 
+# Origin that serves the API (scheme://host, no path). The deploy probes it
+# after publishing: a 404 there means the server is not serving the code
+# that was just deployed (wrong document root, unreadable tree, stale cache).
+PUBLIC_API_URL=""
+
 # ============================================================
 # Version Check (optional)
 # ============================================================

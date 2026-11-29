@@ -9,6 +9,7 @@
 #   ./scripts/deploy.sh --all           # both backend+frontend (fullstack, explicit)
 #   ./scripts/deploy.sh --tag v1.2.3    # checkout tag first, then lint+tests + build + deploy
 #   ./scripts/deploy.sh --skip-checks   # skip lint+tests (faster, use with caution)
+#   ./scripts/deploy.sh --diag          # read-only server inspection (no deploy)
 #   ./scripts/deploy.sh --dry-run       # print commands without executing scp/ssh
 #   ./scripts/deploy.sh --verbose       # show all commands being executed (debug)
 #   ./scripts/deploy.sh -h|--help       # show this help
@@ -52,6 +53,7 @@ NC='\033[0m'
 VERBOSE=false
 DRY_RUN=false
 SKIP_CHECKS=false
+DIAG=false
 DEPLOY_BACKEND=true
 DEPLOY_FRONTEND=true
 TARGET_REF=""
@@ -73,6 +75,7 @@ while [[ $# -gt 0 ]]; do
     --all)           DEPLOY_BACKEND=true; DEPLOY_FRONTEND=true; shift ;;
     --tag)           TARGET_REF="$2"; shift 2 ;;
     --skip-checks)   SKIP_CHECKS=true; shift ;;
+    --diag)          DIAG=true; shift ;;
     --dry-run)       DRY_RUN=true; shift ;;
     --verbose)       VERBOSE=true; shift ;;
     -h|--help)
@@ -381,6 +384,92 @@ run_remote() {
   fi
 }
 
+# Read-only inspection of the server: what the vhost serves, what the deployed
+# app looks like on disk, and how PHP is configured. Never writes anything.
+run_remote_diagnostics() {
+  log_phase "REMOTE DIAGNOSTICS (read-only)"
+
+  local remote_script
+  read -r -d '' remote_script <<REMOTE || true
+set +e
+APP="${DEPLOY_PATH_BACKEND}"
+echo "== deploy path =="
+echo "configured : $DEPLOY_PATH_BACKEND"
+echo "resolved   : \$(readlink -f "\$APP" 2>/dev/null)"
+echo
+echo "== vhost (what the domain actually serves) =="
+grep -rIn "DocumentRoot" "\$HOME/domains/" 2>/dev/null | grep -i lifeline | head -5
+grep -rIn "lifeline" "\$HOME/domains/"*.conf 2>/dev/null | head -5
+echo
+echo "== app files on disk =="
+ls -l "\$APP/public/index.php" "\$APP/routes/api.php" 2>/dev/null
+ls -l "\$APP/bootstrap/cache/" 2>/dev/null | head -10
+echo
+echo "== route cache content =="
+for f in "\$APP"/bootstrap/cache/routes-*.php; do
+  [ -f "\$f" ] || continue
+  echo "\$(basename "\$f") -> \$(grep -c 'calendar-sources' "\$f") calendar-sources refs, \$(wc -c < "\$f") bytes"
+done
+echo
+echo "== artisan view from the CLI (no opcache) =="
+cd "\$APP" 2>/dev/null || { echo "cannot cd \$APP"; exit 0; }
+php artisan route:list 2>&1 | head -3
+echo "routes total: \$(php artisan route:list 2>&1 | wc -l)"
+echo
+echo "== opcache =="
+php -i 2>/dev/null | grep -iE "opcache.enable|validate_timestamps|revalidate_freq" | head -8
+echo
+echo "== env sanity (values are not printed) =="
+if [ -f "\$APP/.env" ]; then
+  grep -qE '^APP_KEY=base64:.+' "\$APP/.env" && echo "APP_KEY      : present" || echo "APP_KEY      : MISSING or empty"
+  grep -E '^APP_ENV=' "\$APP/.env" | sed 's/^/APP_ENV      : /'
+  grep -E '^CORS_ALLOWED_ORIGINS=' "\$APP/.env" | sed 's/^/CORS_ALLOWED : /'
+else
+  echo "no .env in \$APP"
+fi
+echo
+echo "== build marker =="
+cat "\$APP/DEPLOY_BUILD" 2>/dev/null || echo "(no DEPLOY_BUILD file)"
+echo
+echo "== bootstrap/app.php (how the app registers routes) =="
+ls -l "\$APP/bootstrap/app.php" 2>/dev/null
+sed -n '1,40p' "\$APP/bootstrap/app.php" 2>/dev/null
+echo
+echo "== routes dir =="
+ls -l "\$APP/routes/" 2>/dev/null
+echo
+echo "== app boot (same as the web, without the FPM) =="
+cd "\$APP" && php -r 'require "vendor/autoload.php"; \$app = require "bootstrap/app.php"; echo "routes registered: ".count(\$app->make("router")->getRoutes()->getRoutes())."\n";' 2>&1 | tail -3
+echo
+echo "== request through the kernel (reproduces the 404) =="
+cat > /tmp/route_probe.php <<'PHP'
+<?php
+\$base = getenv('APP_DIR');
+require \$base.'/vendor/autoload.php';
+\$app = require \$base.'/bootstrap/app.php';
+\$kernel = \$app->make(Illuminate\Contracts\Http\Kernel::class);
+\$request = Illuminate\Http\Request::create('/up', 'GET');
+\$response = \$kernel->handle(\$request);
+echo 'status          : '.\$response->getStatusCode()."\n";
+echo 'routes after boot: '.count(\$app->make('router')->getRoutes()->getRoutes())."\n";
+echo 'cached path     : '.\$app->getCachedRoutesPath()."\n";
+echo 'cache exists    : '.(file_exists(\$app->getCachedRoutesPath()) ? 'yes' : 'no')."\n";
+echo 'body            : '.trim(preg_replace('/\s+/', ' ', strip_tags(\$response->getContent())))."\n";
+PHP
+APP_DIR="\$APP" php /tmp/route_probe.php 2>&1 | tail -12
+rm -f /tmp/route_probe.php
+echo
+echo "== php-fpm process owner =="
+ps -eo user,args 2>/dev/null | grep -iE "php-fpm|lsphp" | head -4
+echo
+echo "== laravel.log (last errors) =="
+ls -l "\$APP/storage/logs/" 2>/dev/null | head -5
+tail -25 "\$APP/storage/logs/laravel.log" 2>/dev/null
+REMOTE
+
+  run_remote "Diagnostics" "$remote_script"
+}
+
 # Prints the routes of an app as a stable "METHOD DOMAIN URI" signature, so
 # the routes of a build and the routes of a deployment can be compared.
 route_signature() {
@@ -547,10 +636,11 @@ verify_deployed_backend() {
 
     # The route table can be right while the vhost still points at another
     # directory: probe the public API for a route that must exist.
-    local api_base="${VITE_API_URL:-}"
+    local api_base="${PUBLIC_API_URL:-${VITE_API_URL:-}}"
     api_base="${api_base%/api/v1}"
-    if [ -z "$api_base" ] || [ "$api_base" = "${VITE_API_URL:-}" ]; then
-        log_warn "VITE_API_URL is not set in ${ENV_FILE}: skipping the public API probe"
+    if [ -z "$api_base" ]; then
+        log_warn "PUBLIC_API_URL is not set in ${CONF_FILE}: skipping the public API probe"
+        log_warn "Set PUBLIC_API_URL there to let the deploy verify the API the users hit"
         return 0
     fi
 
@@ -565,6 +655,10 @@ verify_deployed_backend() {
     code="$(curl -s -o /dev/null -w '%{http_code}' "${api_base}/${probe_uri}" || true)"
     if [ "$code" = "404" ]; then
         log_err "The public API answers 404 for ${probe_uri}: the server is not serving the deployed backend"
+        log_err "Check, in this order:"
+        log_err "  1. the document root of the vhost points at ${DEPLOY_PATH_BACKEND}/public"
+        log_err "  2. the web server can read the tree (ls -ld ${DEPLOY_PATH_BACKEND} ${DEPLOY_PATH_BACKEND}/public)"
+        log_err "  3. the app registers the routes (php artisan route:list | head)"
         return 1
     fi
     log_info "The public API answers ${code} for ${probe_uri}"
@@ -824,6 +918,10 @@ set -e
 mkdir -p "${DEPLOY_PATH_BACKEND}"
 tar -xzf /tmp/backend.tar.gz -C "${DEPLOY_PATH_BACKEND}"
 cd "${DEPLOY_PATH_BACKEND}"
+# The extraction inherits the umask of the shell. On hosts with a restrictive
+# umask the tree lands as 700/600 and the web server cannot read it: every
+# request answers 404 while the app is perfectly fine when booted by hand.
+chmod -R u+rwX,go+rX "${DEPLOY_PATH_BACKEND}"
 # The cached route table is a compiled copy of routes/. When it survives an
 # extraction, the app keeps answering with the routes of the previous
 # release: the new code is on disk and the server still serves the old API.
@@ -866,6 +964,9 @@ EOF
 set -e
 mkdir -p "${DEPLOY_PATH_FRONTEND}"
 tar -xzf /tmp/frontend.tar.gz -C "${DEPLOY_PATH_FRONTEND}"
+# Same reason as the backend: the extraction must leave a tree the web
+# server can read.
+chmod -R u+rwX,go+rX "${DEPLOY_PATH_FRONTEND}"
 rm /tmp/frontend.tar.gz
 EOF
 )
@@ -1138,6 +1239,11 @@ run_health_check() {
 # ============================================================
 # Main Flow
 # ============================================================
+if [[ "$DIAG" == "true" ]]; then
+  run_remote_diagnostics
+  exit 0
+fi
+
 log_phase "DEPLOY TARGETS"
 case "$PROJECT_TYPE" in
   fullstack)

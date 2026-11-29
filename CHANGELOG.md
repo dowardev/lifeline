@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fixed the deploy leaving the published tree unreadable for the web server:
+  the extraction inherits the umask of the shell, so on a host with a
+  restrictive umask the app landed as `700`/`600` and every request answered
+  `404` — the app itself was perfect when booted by hand, and the route
+  table on disk was correct. The deploy now normalizes the permissions of
+  the extracted tree, probes the public API (`PUBLIC_API_URL`) so this kind
+  of failure is caught by the deploy instead of by the user, and prints the
+  three checks to run when the probe fails. `--diag` inspects the server
+  read-only (document root, files, route cache, opcache, environment sanity,
+  last errors of `laravel.log`) without deploying anything
+
 - Restored the way to create a calendar published as an ICS URL: the "Agregar"
   button of the Google Calendar section only started the OAuth flow, so a new
   ICS subscription could not be created anymore (the form only rendered for

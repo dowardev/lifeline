@@ -346,11 +346,17 @@ use, or that the server does not actually serve.
 | ----- | -------------- |
 | **CORS preflight** (before the build) | Reads `CORS_ALLOWED_ORIGINS` from `back/.env` **on the server** and **warns** when it is empty, a placeholder, an origin with a path, or names no real origin, and when it does not include `FRONTEND_PUBLIC_URL`. A deploy delivers code, it does not administer the runtime configuration of the server, so this never stops a deploy by itself — export `DEPLOY_STRICT_CORS=true` to turn the warning into a failure. Without this warning the API answers and the browser refuses to read the response: the user is logged into the SSO but not into the app. |
 | **Route parity** (after the backend deploy) | Compares the routes of the artifact just built with the routes the deployed backend answers (`php artisan route:list --json`) and prints the difference with the fix. A deploy that only replaces the frontend leaves an older API behind, and the UI starts asking for routes the server never had: every call answers `404`. The deploy also clears the compiled route cache before regenerating it, so a stale cache never survives an extraction. **It reports, it does not fail**: the code was delivered, and the state of the hosting is not the deploy's to guarantee. |
-| **Public API probe** (after the backend deploy) | Requests a known route through the public API URL (`VITE_API_URL`). A `404` means the vhost is serving another directory, even when the route table on disk is correct. Reports only. |
+| **Public API probe** (after the backend deploy) | Requests a known route through the public API URL (`PUBLIC_API_URL`). A `404` means the server is not serving the code that was just deployed: wrong document root, a tree the web server cannot read, or a stale cache. Reports only, with the three checks to run. |
+| **Permissions normalization** (during the extraction) | The extraction inherits the umask of the shell. On a host with a restrictive umask the tree lands as `700`/`600` and the web server cannot read it: every request answers `404` while the app is perfect when booted by hand. The deploy sets `u+rwX,go+rX` on the extracted tree. |
+| **`--diag`** (any time) | Read-only inspection of the server: the resolved deploy path, the vhost, the files on disk, the route cache, the opcache settings, the environment sanity (without printing values) and the last errors of `laravel.log`. Deploys nothing. |
 
 `FRONTEND_PUBLIC_URL` in `scripts/deploy/deploy.conf` is the origin that
 serves the frontend (`scheme://host`, no path). It is also the default for
 the `CORS_ALLOWED_ORIGINS` prompt of `setup.sh`.
+
+`PUBLIC_API_URL` in the same file is the origin that serves the API
+(`scheme://host`, no path). With it, the deploy can probe the API the users
+actually hit, instead of only the artifact on disk.
 
 ## 12. What the Deploy Fails On
 
