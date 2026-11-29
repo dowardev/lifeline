@@ -480,7 +480,10 @@ route_signature() {
         }
         $signature = [];
         foreach ($routes as $route) {
-            $signature[] = ($route["method"] ?? "") . "|" . ($route["domain"] ?? "") . "|" . ($route["uri"] ?? "");
+            // The method can be "GET|HEAD": a pipe inside the method would
+            // shift the fields of the signature, so it is written as "GET+HEAD".
+            $method = str_replace("|", "+", $route["method"] ?? "");
+            $signature[] = $method . "|" . ($route["domain"] ?? "") . "|" . ($route["uri"] ?? "");
         }
         sort($signature);
         echo implode("\n", $signature), "\n";
@@ -645,8 +648,13 @@ verify_deployed_backend() {
     fi
 
     local probe_uri
-    # Laravel reports the method as "GET|HEAD", so match on the prefix.
-    probe_uri="$(printf '%s\n' "$expected_signature" | awk -F'|' '$1 ~ /^GET/ && $2 == "" && $3 !~ /\{/ {print $3}' | head -n 1)"
+    # Laravel reports the method as "GET|HEAD" (written as "GET+HEAD" in the
+    # signature). Prefer a parameterless API route: a 404 there means the
+    # server is not serving the backend that was just deployed.
+    probe_uri="$(printf '%s\n' "$expected_signature" | awk -F'|' '$1 ~ /^GET/ && $2 == "" && $3 ~ /^api\// && $3 !~ /\{/ {print $3}' | head -n 1)"
+    if [ -z "$probe_uri" ]; then
+        probe_uri="$(printf '%s\n' "$expected_signature" | awk -F'|' '$1 ~ /^GET/ && $2 == "" && $3 !~ /\{/ {print $3}' | head -n 1)"
+    fi
     if [ -z "$probe_uri" ]; then
         log_warn "No probe route found: skipping the public API probe"
         return 0
