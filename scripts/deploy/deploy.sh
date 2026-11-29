@@ -645,7 +645,8 @@ verify_deployed_backend() {
     fi
 
     local probe_uri
-    probe_uri="$(printf '%s\n' "$expected_signature" | awk -F'|' '$1 == "GET" && $2 == "" && $3 !~ /\{/ {print $3}' | head -n 1)"
+    # Laravel reports the method as "GET|HEAD", so match on the prefix.
+    probe_uri="$(printf '%s\n' "$expected_signature" | awk -F'|' '$1 ~ /^GET/ && $2 == "" && $3 !~ /\{/ {print $3}' | head -n 1)"
     if [ -z "$probe_uri" ]; then
         log_warn "No probe route found: skipping the public API probe"
         return 0
