@@ -156,6 +156,62 @@ normalize_url() {
     echo "$value"
 }
 
+# The CORS allowlist must name real origins. An empty value, a placeholder
+# domain, or an entry carrying a path survives every deployment and silently
+# breaks the browser: the API answers, the browser refuses to read the
+# response, and the user is "logged in but not in the app".
+validate_cors_origins() {
+    local value="$1" origin trimmed ok=true has_local=false has_real=false
+    if [ -z "$(printf '%s' "$value" | tr -d '[:space:]')" ]; then
+        log_error "CORS_ALLOWED_ORIGINS is empty: every cross-origin call would be blocked"
+        return 1
+    fi
+    local IFS=','
+    for origin in $value; do
+        trimmed="$(printf '%s' "$origin" | tr -d '[:space:]')"
+        [ -z "$trimmed" ] && continue
+        # A trailing slash is the same origin: the browser sends the origin
+        # without it, so the allowlist has to match that form.
+        trimmed="${trimmed%/}"
+        if [[ "$trimmed" =~ yourdomain|example\.(com|org|net) ]]; then
+            log_error "CORS_ALLOWED_ORIGINS still holds the placeholder origin '$trimmed'"
+            ok=false
+            continue
+        fi
+        if ! [[ "$trimmed" =~ ^https?://[^/[:space:]]+$ ]]; then
+            log_error "CORS_ALLOWED_ORIGINS entry '$origin' is not an origin (expected scheme://host[:port], no path)"
+            ok=false
+            continue
+        fi
+        if [[ "$trimmed" =~ ^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]; then
+            has_local=true
+        else
+            has_real=true
+        fi
+    done
+    if [ "$has_real" != true ]; then
+        if [ "${DEV_MODE:-false}" = "true" ] && [ "$has_local" = true ]; then
+            log_warn "CORS_ALLOWED_ORIGINS only names local origins (dev mode)"
+        else
+            log_error "CORS_ALLOWED_ORIGINS names no real origin: the browser would block every call from the frontend"
+            ok=false
+        fi
+    elif [ "$has_local" = true ]; then
+        log_warn "CORS_ALLOWED_ORIGINS also lists a localhost origin (inert outside the server)"
+    fi
+    [ "$ok" = true ]
+}
+
+# Reads a value from the committed deploy config, so the setup script and the
+# deploy script share one source of truth for the frontend origin.
+read_deploy_conf_value() {
+    local key="$1" file="scripts/deploy/deploy.conf" line
+    [ -f "$file" ] || return 0
+    line="$(grep -E "^${key}=" "$file" | tail -n 1)"
+    [ -n "$line" ] || return 0
+    unquote_env_val "${line#*=}"
+}
+
 usage() {
     cat <<EOF
 Usage: $0 [OPTIONS]
@@ -169,7 +225,7 @@ Options:
   --help              Show this help and exit
 
 Overrides read from env (non-interactive): LIFELINE_APP_URL,
-LIFELINE_CORS_ALLOWED_ORIGINS, LIFELINE_DB_HOST, LIFELINE_DB_PORT,
+LIFELINE_FRONTEND_ORIGIN, LIFELINE_CORS_ALLOWED_ORIGINS, LIFELINE_DB_HOST, LIFELINE_DB_PORT,
 LIFELINE_DB_DATABASE, LIFELINE_DB_USERNAME, LIFELINE_DB_PASSWORD,
 LIFELINE_MAIL_HOST, LIFELINE_MAIL_PORT, LIFELINE_MAIL_USERNAME,
 LIFELINE_MAIL_PASSWORD, LIFELINE_MAIL_FROM_ADDRESS,
@@ -294,14 +350,18 @@ configure_backend() {
         cp "$example_file" ".env"
     fi
 
-    local app_url cors
+    local app_url cors frontend_origin_default=""
     local db_host db_port db_database db_username db_password
     local mail_host mail_port mail_username mail_password mail_from
     local sso_url sso_issuer sso_client_id sso_client_secret
 
     if [ "$NON_INTERACTIVE" = true ]; then
         app_url="$(normalize_url "${LIFELINE_APP_URL:-$prev_app_url}" || true)"
-        cors="${LIFELINE_CORS_ALLOWED_ORIGINS:-$prev_cors}"
+        cors="${LIFELINE_CORS_ALLOWED_ORIGINS:-${LIFELINE_FRONTEND_ORIGIN:-$prev_cors}}"
+        if ! validate_cors_origins "$cors"; then
+            log_error "Set LIFELINE_FRONTEND_ORIGIN (or LIFELINE_CORS_ALLOWED_ORIGINS) to the real frontend origin"
+            exit 3
+        fi
         db_host="${LIFELINE_DB_HOST:-$prev_db_host}"
         db_port="${LIFELINE_DB_PORT:-${prev_db_port:-3306}}"
         db_database="${LIFELINE_DB_DATABASE:-$prev_db_database}"
@@ -324,8 +384,19 @@ configure_backend() {
         done
         sed_set ".env" "APP_URL" "$app_url"
 
-        cors="$(ask "CORS_ALLOWED_ORIGINS (frontend origin)" "${prev_cors:-https://app.yourdomain.com}")"
-        sed_set ".env" "CORS_ALLOWED_ORIGINS" "$cors"
+        # The frontend origin drives the allowlist: the browser exchanges the
+        # OAuth code from there, so an origin missing from the list leaves the
+        # user logged into the SSO but not into the app.
+        frontend_origin_default="$(read_deploy_conf_value FRONTEND_PUBLIC_URL)"
+        [ -z "$frontend_origin_default" ] && frontend_origin_default="$prev_cors"
+        while :; do
+            cors="$(ask "CORS_ALLOWED_ORIGINS (frontend origin, comma separated)" "$frontend_origin_default")"
+            if validate_cors_origins "$cors"; then
+                sed_set ".env" "CORS_ALLOWED_ORIGINS" "$cors"
+                break
+            fi
+            log_warn "Fix the value above and try again"
+        done
 
         db_host="$(ask "DB host" "${prev_db_host:-127.0.0.1}")"
         db_port="$(ask "DB port" "${prev_db_port:-3306}")"
@@ -432,6 +503,13 @@ generate_app_key() {
     if grep -qE "^APP_KEY=base64:.+" ".env" 2>/dev/null; then
         log_ok "APP_KEY already set, skipping"
     else
+        # key:generate only replaces an existing line: without it the command
+        # fails with "Unable to set application key. No APP_KEY variable was
+        # found in the .env file."
+        if ! grep -qE "^APP_KEY=" ".env" 2>/dev/null; then
+            printf '\nAPP_KEY=\n' >> ".env"
+            log_warn "APP_KEY was missing in the .env file — added it before generating the key"
+        fi
         php artisan key:generate --force
         grep -qE "^APP_KEY=base64:" ".env" || { log_error "APP_KEY generation failed"; exit 5; }
         log_ok "APP_KEY generated"

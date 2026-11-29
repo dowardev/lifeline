@@ -109,6 +109,15 @@ php artisan key:generate
 > backend URL: the guest-invitation email logo is a public image served
 > from `{APP_URL}/assets/lifeline_v1.png` (the health check fails if it is
 > `localhost`/placeholder).
+>
+> `CORS_ALLOWED_ORIGINS` is validated: the setup rejects an empty value, a
+> placeholder domain (`yourdomain`, `example.com`), an entry carrying a path,
+> and a list that names no real origin. A list mixing a real origin with
+> `localhost` ones is accepted with a warning. It defaults to
+> `FRONTEND_PUBLIC_URL` from `scripts/deploy/deploy.conf`, so the setup
+> script and the deploy script share one source of truth for the frontend
+> origin. In `--non-interactive` mode it comes from
+> `LIFELINE_FRONTEND_ORIGIN` (or `LIFELINE_CORS_ALLOWED_ORIGINS`).
 
 Edit the following variables in `.env`:
 
@@ -327,3 +336,32 @@ Run `rollback_backend` / `rollback_frontend`). Each job:
 | Frontend    | `http://localhost:5173`    | `https://app.yourdomain.com` |
 | Backend API | `http://localhost:8004`    | `https://api.yourdomain.com` |
 | SSO Server  | `http://localhost:8001`    | `https://auth.yourdomain.com`|
+
+## 11. Deploy Script Guards
+
+`scripts/deploy/deploy.sh` refuses to ship a release that the browser cannot
+use, or that the server does not actually serve.
+
+| Guard | What it stops |
+| ----- | -------------- |
+| **CORS preflight** (before the build) | Reads `CORS_ALLOWED_ORIGINS` from `back/.env` **on the server** and **warns** when it is empty, a placeholder, an origin with a path, or names no real origin, and when it does not include `FRONTEND_PUBLIC_URL`. A deploy delivers code, it does not administer the runtime configuration of the server, so this never stops a deploy by itself — export `DEPLOY_STRICT_CORS=true` to turn the warning into a failure. Without this warning the API answers and the browser refuses to read the response: the user is logged into the SSO but not into the app. |
+| **Route parity** (after the backend deploy) | Compares the routes of the artifact just built with the routes the deployed backend answers (`php artisan route:list --json`) and prints the difference with the fix. A deploy that only replaces the frontend leaves an older API behind, and the UI starts asking for routes the server never had: every call answers `404`. The deploy also clears the compiled route cache before regenerating it, so a stale cache never survives an extraction. **It reports, it does not fail**: the code was delivered, and the state of the hosting is not the deploy's to guarantee. |
+| **Public API probe** (after the backend deploy) | Requests a known route through the public API URL (`VITE_API_URL`). A `404` means the vhost is serving another directory, even when the route table on disk is correct. Reports only. |
+
+`FRONTEND_PUBLIC_URL` in `scripts/deploy/deploy.conf` is the origin that
+serves the frontend (`scheme://host`, no path). It is also the default for
+the `CORS_ALLOWED_ORIGINS` prompt of `setup.sh`.
+
+## 12. What the Deploy Fails On
+
+The deploy fails only on **its own work**: the checks (tests, lint), the
+build, the upload, the extraction and the artisan steps it runs on the
+server. Everything about the state of the hosting — the CORS allowlist, the
+compiled route cache, the vhost pointing somewhere else — is **reported**,
+never turned into a failed deploy: the code was delivered, and the operator
+owns the server.
+
+| Variable | Effect |
+| -------- | ------ |
+| `DEPLOY_STRICT_CORS=true` | Turns the CORS preflight warning into a failure. |
+| `DEPLOY_STRICT_VERIFY=true` | Turns the route parity warning into a failure. |

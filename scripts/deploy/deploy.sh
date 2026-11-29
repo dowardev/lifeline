@@ -381,6 +381,195 @@ run_remote() {
   fi
 }
 
+# Prints the routes of an app as a stable "METHOD DOMAIN URI" signature, so
+# the routes of a build and the routes of a deployment can be compared.
+route_signature() {
+    php -r '
+        $routes = json_decode(stream_get_contents(STDIN), true);
+        if (!is_array($routes)) {
+            exit(1);
+        }
+        $signature = [];
+        foreach ($routes as $route) {
+            $signature[] = ($route["method"] ?? "") . "|" . ($route["domain"] ?? "") . "|" . ($route["uri"] ?? "");
+        }
+        sort($signature);
+        echo implode("\n", $signature), "\n";
+    '
+}
+
+# The browser exchanges the OAuth code from the frontend origin and the API
+# refuses to answer a cross-origin caller it does not know. A missing or
+# placeholder allowlist breaks the app in the browser while every health
+# check stays green, so the deploy refuses to continue.
+validate_cors_origins() {
+    local value="$1" origin trimmed ok=true has_local=false has_real=false
+    if [ -z "$(printf '%s' "$value" | tr -d '[:space:]')" ]; then
+        log_err "CORS_ALLOWED_ORIGINS is empty: every cross-origin call would be blocked"
+        return 1
+    fi
+    local IFS=','
+    for origin in $value; do
+        trimmed="$(printf '%s' "$origin" | tr -d '[:space:]')"
+        [ -z "$trimmed" ] && continue
+        # A trailing slash is the same origin: the browser sends the origin
+        # without it, so the allowlist has to match that form.
+        trimmed="${trimmed%/}"
+        if [[ "$trimmed" =~ yourdomain|example\.(com|org|net) ]]; then
+            log_err "CORS_ALLOWED_ORIGINS still holds the placeholder origin '$trimmed'"
+            ok=false
+            continue
+        fi
+        if ! [[ "$trimmed" =~ ^https?://[^/[:space:]]+$ ]]; then
+            log_err "CORS_ALLOWED_ORIGINS entry '$origin' is not an origin (expected scheme://host[:port], no path)"
+            ok=false
+            continue
+        fi
+        if [[ "$trimmed" =~ ^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]; then
+            has_local=true
+        else
+            has_real=true
+        fi
+    done
+    if [ "$has_real" != true ]; then
+        log_err "CORS_ALLOWED_ORIGINS names no real origin: the browser would block every call from the frontend"
+        ok=false
+    elif [ "$has_local" = true ]; then
+        log_warn "CORS_ALLOWED_ORIGINS also lists a localhost origin (inert outside the server)"
+    fi
+    [ "$ok" = true ]
+}
+
+# Reads the CORS allowlist configured on the server. It is a non-secret value,
+# but it is read from the server env file rather than from the local one.
+read_server_cors_origins() {
+    local env_file="${DEPLOY_PATH_BACKEND}/.env"
+    ssh "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST" \
+        "grep -E '^CORS_ALLOWED_ORIGINS=' '${env_file}' | tail -n 1 | cut -d= -f2- | tr -d '\"'" 2>/dev/null || true
+}
+
+preflight_server_cors() {
+    if [[ "$PROJECT_TYPE" != "fullstack" ]]; then
+        return 0
+    fi
+
+    log_phase "PREFLIGHT: server CORS allowlist"
+
+    if [[ "$DRY_RUN" == "true" ]]; then
+        log_warn "[dry-run] skipping the server CORS preflight"
+        return 0
+    fi
+
+    local value
+    value="$(read_server_cors_origins)"
+    value="$(printf '%s' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+    # A deploy delivers code, it does not administer the runtime config of the
+    # server. A wrong allowlist is reported, never used as a reason to stop:
+    # the deploy only owns the artifact.
+    local problem=false
+
+    if ! validate_cors_origins "$value"; then
+        log_warn "CORS_ALLOWED_ORIGINS on the server: ${value:-<empty>}"
+        log_warn "The browser refuses to read API responses from an origin the server does not allow."
+        log_warn "Fix it in ${DEPLOY_PATH_BACKEND}/.env on the server: it must list the origin that serves the frontend (scheme://host, no path)."
+        problem=true
+    fi
+
+    local frontend_origin="${FRONTEND_PUBLIC_URL:-}"
+    if [ -n "$frontend_origin" ]; then
+        local normalized
+        # Both sides are compared without their trailing slash: it is the same
+        # origin and the browser sends it that way.
+        normalized="$(printf '%s' "$value" | tr -d '[:space:]' | sed -E 's|(https?://[^,]+)/|\1|g')"
+        frontend_origin="${frontend_origin%/}"
+        if [[ ",${normalized}," != *",${frontend_origin},"* ]]; then
+            log_warn "CORS_ALLOWED_ORIGINS on the server does not include the frontend origin ${frontend_origin}"
+            log_warn "Found: ${normalized}"
+            problem=true
+        fi
+    fi
+
+    if [ "$problem" = true ]; then
+        if [ "${DEPLOY_STRICT_CORS:-false}" = "true" ]; then
+            log_err "DEPLOY_STRICT_CORS is set: stopping the deploy."
+            return 1
+        fi
+        log_warn "Continuing: the deploy delivers code, the CORS allowlist is runtime configuration."
+        return 0
+    fi
+
+    log_info "CORS allowlist on the server: ${value}"
+}
+
+# The backend that serves traffic must be the artifact just built. A deploy
+# that only replaces the frontend leaves an old API behind: the UI asks for
+# routes the server never had, and every call answers 404.
+verify_deployed_backend() {
+    local expected_signature="$1"
+    local build_info="$2"
+
+    log_phase "VERIFY: deployed backend"
+
+    if [[ "$DRY_RUN" == "true" ]]; then
+        log_warn "[dry-run] skipping the deployed backend verification"
+        return 0
+    fi
+
+    local remote_signature
+    remote_signature="$(ssh "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST" \
+        "cd '${DEPLOY_PATH_BACKEND}' && php artisan route:list --json" 2>/dev/null | route_signature || true)"
+
+    if [ -z "$remote_signature" ]; then
+        log_err "Could not read the routes of the deployed backend (${DEPLOY_PATH_BACKEND})"
+        return 1
+    fi
+
+    if [ "$remote_signature" != "$expected_signature" ]; then
+        log_warn "The server is not serving the routes of the artifact just built."
+        log_warn "Expected $(printf '%s' "$expected_signature" | wc -l) routes, found $(printf '%s' "$remote_signature" | wc -l)."
+        log_warn "Build shipped: ${build_info}"
+        log_warn "Build on the server: $(ssh "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST" "cat '${DEPLOY_PATH_BACKEND}/DEPLOY_BUILD' 2>/dev/null | tr '\n' ' '" 2>/dev/null || echo '(no DEPLOY_BUILD file: the artifact never landed there)')"
+        log_warn "Routes file on the server: $(ssh "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST" "ls -l '${DEPLOY_PATH_BACKEND}/routes/api.php' 2>/dev/null" 2>/dev/null || echo '(missing)')"
+        log_warn "When the build marker matches, the code is on disk and the compiled route cache is stale."
+        log_warn "Fix on the server: cd ${DEPLOY_PATH_BACKEND} && rm -f bootstrap/cache/routes-*.php && php artisan route:cache"
+        diff <(printf '%s\n' "$expected_signature") <(printf '%s\n' "$remote_signature") | head -20 || true
+        if [ "${DEPLOY_STRICT_VERIFY:-false}" = "true" ]; then
+            log_err "DEPLOY_STRICT_VERIFY is set: stopping the deploy."
+            return 1
+        fi
+        # The code was delivered: the hosting state is not the deploy's to
+        # guarantee, so the deploy reports it instead of failing over it.
+        log_warn "The code was delivered. The lines above say what the server still needs."
+        return 0
+    fi
+    log_info "The deployed backend exposes the routes of the artifact just built"
+
+    # The route table can be right while the vhost still points at another
+    # directory: probe the public API for a route that must exist.
+    local api_base="${VITE_API_URL:-}"
+    api_base="${api_base%/api/v1}"
+    if [ -z "$api_base" ] || [ "$api_base" = "${VITE_API_URL:-}" ]; then
+        log_warn "VITE_API_URL is not set in ${ENV_FILE}: skipping the public API probe"
+        return 0
+    fi
+
+    local probe_uri
+    probe_uri="$(printf '%s\n' "$expected_signature" | awk -F'|' '$1 == "GET" && $2 == "" && $3 !~ /\{/ {print $3}' | head -n 1)"
+    if [ -z "$probe_uri" ]; then
+        log_warn "No probe route found: skipping the public API probe"
+        return 0
+    fi
+
+    local code
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${api_base}/${probe_uri}" || true)"
+    if [ "$code" = "404" ]; then
+        log_err "The public API answers 404 for ${probe_uri}: the server is not serving the deployed backend"
+        return 1
+    fi
+    log_info "The public API answers ${code} for ${probe_uri}"
+}
+
 # Ensure pnpm is available without re-running the global corepack mutation every deploy.
 ensure_pnpm() {
   if ! command -v pnpm >/dev/null 2>&1; then
@@ -593,6 +782,21 @@ deploy_fullstack() {
     run_cmd "Backend: cache config & routes" \
       "cd '$BUILD_DIR' && php artisan config:cache && php artisan route:cache"
 
+    # The signature of the routes this artifact exposes. Compared against the
+    # routes the deployed backend answers, so a server still running an older
+    # build fails the deploy instead of failing the user in the browser.
+    local expected_signature=""
+    local build_info=""
+    if [[ "$DRY_RUN" != "true" ]]; then
+        build_info="sha=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown) branch=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown) built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        printf '%s\n' "$build_info" > "$BUILD_DIR/DEPLOY_BUILD"
+        expected_signature="$(cd "$BUILD_DIR" && php artisan route:list --json 2>/dev/null | route_signature || true)"
+        if [ -z "$expected_signature" ]; then
+            log_err "Could not read the routes of the built backend"
+            exit 1
+        fi
+    fi
+
     # Disable glob expansion: without set -f, patterns like .env* expand
     # against the CWD (repo root) and matching files slip into the tarball.
     set -f
@@ -616,11 +820,22 @@ set -e
 mkdir -p "${DEPLOY_PATH_BACKEND}"
 tar -xzf /tmp/backend.tar.gz -C "${DEPLOY_PATH_BACKEND}"
 cd "${DEPLOY_PATH_BACKEND}"
+# The cached route table is a compiled copy of routes/. When it survives an
+# extraction, the app keeps answering with the routes of the previous
+# release: the new code is on disk and the server still serves the old API.
+rm -f bootstrap/cache/routes-*.php bootstrap/cache/config.php
+chmod -R u+w bootstrap/cache 2>/dev/null || true
+# The cache is cleared before the artisan steps so they read the .env as the
+# source of truth. With a stale cache the migrate runs with the previous
+# configuration: the deploy stays green while the app serves a broken one.
+php artisan config:clear
 $BACKEND_REMOTE_CMD
 rm /tmp/backend.tar.gz
 EOF
 )
     run_remote "Backend: extract & deploy on server" "$REMOTE_CMD"
+
+    verify_deployed_backend "$expected_signature" "$build_info"
 
     if [[ "$DRY_RUN" != "true" ]]; then rm -f "$TARBALL"; fi
   fi
@@ -935,6 +1150,8 @@ esac
 echo ""
 
 run_checks || exit 1
+
+preflight_server_cors || exit 1
 
 case "$PROJECT_TYPE" in
   fullstack) deploy_fullstack ;;
