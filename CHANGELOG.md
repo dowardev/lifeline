@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fixed the deploy leaving the published tree unreadable for the web server:
+  the extraction inherits the umask of the shell, so on a host with a
+  restrictive umask the app landed as `700`/`600` and every request answered
+  `404` — the app itself was perfect when booted by hand, and the route
+  table on disk was correct. The deploy now normalizes the permissions of
+  the extracted tree, probes the public API (`PUBLIC_API_URL`) so this kind
+  of failure is caught by the deploy instead of by the user, and prints the
+  three checks to run when the probe fails. `--diag` inspects the server
+  read-only (document root, files, route cache, opcache, environment sanity,
+  last errors of `laravel.log`) without deploying anything
+
 - Restored the way to create a calendar published as an ICS URL: the "Agregar"
   button of the Google Calendar section only started the OAuth flow, so a new
   ICS subscription could not be created anymore (the form only rendered for
@@ -26,6 +37,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schema only worked on MariaDB. The identity is now indexed through a
   derived `uid_hash` column (264 bytes), and existing databases are migrated
   without losing a row — LBDS-269
+- Fixed the browser blocking every call to the API in production: the CORS
+  allowlist defaulted to `http://localhost:8100`, so no production origin was
+  ever allowed and the frontend could not read a single API response (the API
+  answered, the browser discarded it: "logged into the SSO but not into the
+  app"). The allowlist now fails closed — no configured origin means no
+  cross-origin caller is accepted — and `setup.sh` validates the value it
+  writes (no placeholder domain, no origin with a path, and a list that
+  names no real origin)
+- The deploy now warns before shipping a release the browser cannot use: it
+  reads `CORS_ALLOWED_ORIGINS` from the backend `.env` **on the server** and
+  reports a value that is missing, a placeholder, an origin with a path, or
+  one that names no real origin (and one that does not include
+  `FRONTEND_PUBLIC_URL`). It never stops the deploy by itself — a deploy
+  delivers code, not runtime configuration — unless `DEPLOY_STRICT_CORS=true`
+- The deploy now reports that the server is not serving the routes of the
+  artifact it just built, printing the difference and the fix, and it clears
+  the compiled route cache before regenerating it so a stale cache never
+  survives an extraction. A deploy that only replaces the frontend used to
+  leave an older API behind, and the UI started asking for routes the server
+  never had (every call answered `404`). The deploy does not fail over it:
+  the code was delivered, and the state of the hosting is not the deploy's
+  to guarantee (`DEPLOY_STRICT_VERIFY=true` turns the report into a failure)
 
 - Fixed the broken frontend type check: `front/` had 65 `vue-tsc` errors in 16
   files, so `pnpm run build` failed on a clean checkout and the release job
