@@ -3,7 +3,7 @@
 This guide covers deploying LifeLine on shared hosting with SSH support.
 
 > **Note:** Deployment can be done **manually** (SSH, documented here)
-> or **automatically** via GitLab CI/CD with tags (see section 8).
+> or **automatically** via GitHub Actions with tags (see section 8).
 
 ---
 
@@ -22,7 +22,7 @@ This guide covers deploying LifeLine on shared hosting with SSH support.
 ## 2. SSO Authentication
 
 LifeLine uses an external SSO server for authentication
-([source code](https://gitlab.com/dowardev/sso)).
+([source code](https://github.com/dowardev/lifeline)).
 You must set up the SSO server first, then configure the app.
 
 ### Configure the SSO Server
@@ -257,18 +257,20 @@ After enabling SSL, update `.env` files to use `https://`.
 
 ---
 
-## 8. GitLab CI/CD
+## 8. GitHub Actions
 
-See `.gitlab-ci.yml` in the project root.
+See `.github/workflows/ci.yml` in the project root.
 
-> **Pipelines run only on tags.** MR and branch pipelines never run.
-> The tag regex is
+> **The release workflow runs on tags.** Pull requests run the validation jobs
+> only. The tag regex is
 > `vX.Y.Z`, `vX.Y.Z-alpha.N`, `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N`, and
 > `vX.Y.Z-dryrun.N`.
 
 ### Required CI/CD Variables
 
-Configure these in GitLab → Settings → CI/CD → Variables:
+Configure these in GitHub → Settings → Secrets and variables → Actions. The
+exact name and type of each one is documented in
+[`CI_TEMPLATE.md`](CI_TEMPLATE.md).
 
 <!-- markdownlint-disable MD013 -->
 | Variable               | Description              | Example                        |
@@ -282,8 +284,6 @@ Configure these in GitLab → Settings → CI/CD → Variables:
 | `DEPLOY_PATH_FRONTEND` | Frontend path on server  | `/home/user/public_html`       |
 <!-- markdownlint-enable MD013 -->
 
-> Mark `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` as **masked**.
-
 The frontend build reads its `VITE_*` values from `front/.env.production`
 during the `frontend_build` job, so commit that file (or a default example)
 if the build needs production values.
@@ -295,7 +295,8 @@ git tag -a v1.0.0 -m "Release 1.0.0"
 git push origin v1.0.0
 ```
 
-The pipeline stages run in order: `lint` → `test` → `build` → `deploy` → `rollback`.
+The workflow jobs run in order: `lint` → `test` → `build` → `deploy` → `rollback`.
+The run appears in GitHub → **Actions**.
 
 ### Validate CI without a release (dryrun)
 
@@ -312,13 +313,14 @@ git push origin :refs/tags/v0.0.0-dryrun.1
 
 > ⚠️ `dryrun` tags trigger the **full pipeline including deploy**, so the
 > target server receives a build. Only use this to validate CI changes.
+> They never publish to npm: the publication is gated on a stable release tag.
 
 ---
 
 ## 9. Rollback
 
-The pipeline includes two **manual** rollback jobs (GitLab UI → Pipeline →
-Run `rollback_backend` / `rollback_frontend`). Each job:
+The workflow includes two **manual** rollback jobs (GitHub → Actions →
+Run workflow → `rollback_backend` / `rollback_frontend`). Each job:
 
 1. Finds the previous release tag (2nd highest `v*` tag)
 2. Checks out that tag's `back/` or `front/` sources
