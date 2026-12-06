@@ -44,3 +44,5 @@ migrations and caches — ending with a health-check summary (it fails if
 served from `{APP_URL}/assets/lifeline_v1.png`). All values can also be
 passed via `LIFELINE_*` env vars with `--non-interactive`
 (see `./setup.sh --help`). Idempotent: safe to re-run.
+
+[![Built with Gentle-AI](https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/docs/assets/brand/built-with-gentle-ai.png)](https://github.com/Gentleman-Programming/gentle-ai)
