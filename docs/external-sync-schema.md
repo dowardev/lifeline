@@ -148,6 +148,20 @@ A feed with tasks is rare in the wild; the `VTODO` path of an ICS feed is
 covered by the backend tests
 (`back/tests/Feature/IcsTasksImportTest.php`).
 
+A public feed that carries `VTODO` components, for a manual check of the
+whole path:
+
+```
+https://gist.githubusercontent.com/n8henrie/d2288416b28dd90d3b1c/raw/Remindersapp_Export.ics
+```
+
+It is the export of the macOS Reminders app: six `VTODO` components, one of
+them with a `DUE` in `America/Denver` and a `VALARM` of type `DISPLAY`, and
+no `VEVENT` at all. The connection test answers `event_count: 0` and
+`task_count: 6`, and the sync imports the six tasks. It is also the case that
+proves the counts are separate: a feed with no events is still a valid
+connection when it carries tasks.
+
 ## Tasks and reminders of an ICS feed
 
 **An ICS feed imports its `VTODO` components as external tasks, and the
