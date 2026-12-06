@@ -25,6 +25,9 @@ export interface GoogleConnection {
   testOk: boolean | null
   testResult: string | null
   errorDetail: string | null
+  /** What the last connection test found in the feed, per kind. */
+  testEventCount: number | null
+  testTaskCount: number | null
 }
 
 export interface CaldavConnection {
@@ -43,6 +46,9 @@ export interface CaldavConnection {
   testOk: boolean | null
   testResult: string | null
   errorDetail: string | null
+  /** What the last connection test found in the server, per kind. */
+  testEventCount: number | null
+  testTaskCount: number | null
 }
 
 export type CollectionKind = 'calendar' | 'tasks' | 'contacts'

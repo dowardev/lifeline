@@ -79,6 +79,13 @@
                   <p v-if="connection.serverId !== null">URL ICS guardada</p>
 
                   <p v-else>Sin guardar</p>
+
+                  <!-- What the last connection test found in the feed: the
+                       events and the tasks are reported apart. -->
+                  <p v-if="connection.testEventCount !== null || connection.testTaskCount !== null">
+                    {{ connection.testEventCount ?? 0 }} eventos ·
+                    {{ connection.testTaskCount ?? 0 }} tareas
+                  </p>
                 </ion-label>
 
                 <ion-icon slot="end" :icon="chevronForwardOutline"></ion-icon>
@@ -289,6 +296,9 @@ function commitDraft(params: {
         testOk: null,
         testResult: null,
         errorDetail: null,
+        // The counts of the test that just passed stay on the card.
+        testEventCount: connection.testEventCount ?? null,
+        testTaskCount: connection.testTaskCount ?? null,
         collections: connection.collections.map((item) => ({ ...item, syncing: false })),
       },
     }),
@@ -367,6 +377,8 @@ function addIcsConnection(): void {
     testOk: null,
     testResult: null,
     errorDetail: null,
+    testEventCount: null,
+    testTaskCount: null,
   };
   selected.value = { kind: 'ics', id: connection.id };
   draft.value = { kind: 'ics', connectionType: 'google', connection };
@@ -390,6 +402,8 @@ function addCaldavConnection(): void {
     testOk: null,
     testResult: null,
     errorDetail: null,
+    testEventCount: null,
+    testTaskCount: null,
   };
   selected.value = { kind: 'caldav', id: connection.id };
   draft.value = { kind: 'caldav', connectionType: 'caldav', connection };
@@ -540,6 +554,8 @@ async function loadPersistedSources(): Promise<void> {
           testOk: null,
           testResult: null,
           errorDetail: null,
+          testEventCount: null,
+          testTaskCount: null,
         });
       } else if (source.type === 'ics') {
         icsConnections.value.push({
@@ -557,6 +573,8 @@ async function loadPersistedSources(): Promise<void> {
           testOk: null,
           testResult: null,
           errorDetail: null,
+          testEventCount: null,
+          testTaskCount: null,
         });
       } else {
         caldavConnections.value.push({
@@ -575,6 +593,8 @@ async function loadPersistedSources(): Promise<void> {
           testOk: null,
           testResult: null,
           errorDetail: null,
+          testEventCount: null,
+          testTaskCount: null,
         });
       }
     }
@@ -594,6 +614,8 @@ async function testGoogleConnection(params: { connection: GoogleConnection }): P
   connection.testOk = null;
   connection.testResult = null;
   connection.errorDetail = null;
+  connection.testEventCount = null;
+  connection.testTaskCount = null;
   try {
     const outcome = await calendarSourceController.testConnection({
       type: 'google',
@@ -616,6 +638,8 @@ async function testCaldavConnection(params: { connection: CaldavConnection }): P
   connection.testOk = null;
   connection.testResult = null;
   connection.errorDetail = null;
+  connection.testEventCount = null;
+  connection.testTaskCount = null;
   try {
     const outcome = await calendarSourceController.testConnection({
       type: 'caldav',
@@ -630,7 +654,13 @@ async function testCaldavConnection(params: { connection: CaldavConnection }): P
 }
 
 async function reportCardResult(params: {
-  connection: { testOk: boolean | null; testResult: string | null; errorDetail: string | null };
+  connection: {
+    testOk: boolean | null;
+    testResult: string | null;
+    errorDetail: string | null;
+    testEventCount: number | null;
+    testTaskCount: number | null;
+  };
   outcome: ConnectionTestOutcome;
 }): Promise<void> {
   const { connection, outcome } = params;
@@ -643,6 +673,8 @@ async function reportCardResult(params: {
     connection.testOk = outcome.ok;
     connection.testResult = outcome.message;
     connection.errorDetail = outcome.ok ? null : (outcome.detail ?? null);
+    connection.testEventCount = outcome.ok ? (outcome.eventCount ?? null) : null;
+    connection.testTaskCount = outcome.ok ? (outcome.taskCount ?? null) : null;
     showToast({ message: outcome.message });
   }
 }

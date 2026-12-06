@@ -6,6 +6,7 @@ import { apiClient } from './apiClient';
 export interface TestConnectionResponse {
   ok: boolean;
   event_count?: number;
+  task_count?: number;
 }
 
 export interface DiscoveredCollection {
