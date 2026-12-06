@@ -49,16 +49,25 @@ class CalendarSourceTestController extends Controller
             return response()->json(['message' => 'La URL no devolvió un calendario ICS válido.'], 422);
         }
 
-        $count = 0;
+        $eventCount = 0;
         foreach ($vcalendar->VEVENT ?? [] as $event) {
-            $count++;
+            $eventCount++;
         }
 
-        if ($count === 0) {
-            return response()->json(['message' => 'Conexión OK, pero el calendario no tiene eventos.'], 422);
+        $taskCount = 0;
+        foreach ($vcalendar->VTODO ?? [] as $todo) {
+            $taskCount++;
         }
 
-        return response()->json(['ok' => true, 'event_count' => $count]);
+        if ($eventCount === 0 && $taskCount === 0) {
+            return response()->json(['message' => 'Conexión OK, pero el calendario no tiene eventos ni tareas.'], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'event_count' => $eventCount,
+            'task_count' => $taskCount,
+        ]);
     }
 
     private function testCaldav(string $url, ?string $username, ?string $password)
@@ -95,7 +104,7 @@ class CalendarSourceTestController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    private function httpClient(): Client
+    protected function httpClient(): Client
     {
         return new Client(['timeout' => 15, 'allow_redirects' => ['max' => 3]]);
     }

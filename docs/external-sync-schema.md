@@ -40,6 +40,15 @@ behaviour (`uid_hash` stays `NULL` there, and NULLs never collide). Do not
 "fix" this by hashing the NULL away: it would start rejecting rows that were
 always allowed.
 
+An ICS feed is exactly such a source: its rows — events **and tasks** — carry
+no collection, so their `uid_hash` is `NULL` and the unique index does not
+dedupe them. What keeps a second sync of the same feed from duplicating them
+is the `updateOrCreate()` match on
+`(calendar_source_id, collection_href IS NULL, external_uid)`, the same
+columns the index would have covered. A feed whose task disappears is pruned
+by `CalendarSyncService::pruneUnseenIcsTasks()`, and only when the fetch of
+that feed succeeded: a failed fetch leaves the stored tasks untouched.
+
 ### Existing databases
 
 The three `create_external_*_table` migrations are edited, so a **fresh**
@@ -135,8 +144,32 @@ GET /api/v1/external-events?calendar_owner=<sub>     # the imported events
 GET /api/v1/external-tasks?calendar_owner=<sub>      # the VTODOs of the feed
 ```
 
-A feed with tasks is rare in the wild; the `VTODO` path is covered by the
-backend tests (`back/tests/Feature/ExternalReminderCaptureTest.php`).
+A feed with tasks is rare in the wild; the `VTODO` path of an ICS feed is
+covered by the backend tests
+(`back/tests/Feature/IcsTasksImportTest.php`).
+
+## Tasks and reminders of an ICS feed
+
+**An ICS feed imports its `VTODO` components as external tasks, and the
+`VALARM` components of a `VEVENT` and of a `VTODO` as reminder offsets.**
+
+| Rule | Where it lives |
+|---|---|
+| The tasks of a feed are read from the parsed calendar, before the events are expanded: `expand()` keeps only `VEVENT` | `CalendarSyncService::syncIcs()` |
+| A `VTODO` is mapped by the same code the CalDAV branch uses | `CalendarSyncService::upsertTodo()` |
+| A task stores the local wall clock of `DUE` and the zone it belongs to | `dueParts()`, `external_tasks.due_at` + `time_zone` |
+| A `VALARM` becomes an offset in seconds **before** its anchor: `DTSTART` for a `VEVENT`, `DUE` for a `VTODO` | `ExternalReminderParser::forVEvent()` / `forVTodo()` |
+| Events and tasks of a feed are pruned apart, each against the uids of its own kind | `pruneUnseen()` / `pruneUnseenIcsTasks()` |
+
+`POST /api/v1/calendar-sources/test` with `type: "ics"` answers
+`{ ok, event_count, task_count }`: the two counts are separate on purpose, so
+the user sees what the feed carries. A feed that carries only tasks is a valid
+connection; the 422 "no tiene eventos ni tareas" is for a feed with neither.
+The frontend shows both counts in the connection test message and on the
+connection card of the feed, after a test.
+
+Contacts stay out of an ICS feed: they are vCard (RFC 6350), a different
+format, and a feed that carries them keeps ignoring them.
 
 ## Client-visible API changes
 
@@ -146,3 +179,6 @@ backend tests (`back/tests/Feature/ExternalReminderCaptureTest.php`).
 - The frontend reads `due_at` as an ISO 8601 string
   (`front/src/composables/useExternalSync.ts`); the instant it denotes does
   not change, only the offset it is written with.
+- `POST /api/v1/calendar-sources/test` adds `task_count` next to
+  `event_count`, and answers `200` for a feed that carries tasks and no
+  events (before: `422`).
