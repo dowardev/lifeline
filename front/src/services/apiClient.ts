@@ -14,6 +14,12 @@
  * prepending `VITE_API_URL` to every call, and pulls the bearer token
  * straight from the SSO's token storage. The guest-token flow for the
  * anonymous path is preserved.
+ *
+ * The SSO access token lives an hour. This module does not let it expire
+ * under the app's feet: a token that is already expired is refreshed
+ * before it is sent, and a 401 refreshes the session and replays the
+ * request once. Without that, every call of a session left open for more
+ * than an hour answered 401 and the user saw nothing but errors.
  */
 
 const API_BASE_URL =
@@ -21,6 +27,12 @@ const API_BASE_URL =
 
 const GUEST_ID_KEY = 'lifeline_guest_id'
 const GUEST_TOKEN_KEY = 'lifeline_guest_token'
+
+// The keys the SSO client writes into localStorage. The app reads the
+// access token directly (it talks to the LifeLine backend, not to the
+// SSO), so it has to know where the client keeps it.
+const ACCESS_TOKEN_KEY = '@dowardev/sso-client:token'
+const REFRESH_TOKEN_KEY = '@dowardev/sso-client:refresh-token'
 
 function getGuestId(): string {
   try {
@@ -95,12 +107,95 @@ async function ensureGuestToken(): Promise<string | null> {
  */
 function readAccessToken(): string | null {
   try {
-    const raw = localStorage.getItem('@dowardev/sso-client:token')
+    const raw = localStorage.getItem(ACCESS_TOKEN_KEY)
     if (raw && raw.length > 0) return raw
   } catch {
     // ignore
   }
   return null
+}
+
+/**
+ * The `exp` claim of a JWT, in seconds since the epoch, or null when it
+ * cannot be read. A JWT is signed, not encrypted: its payload is readable
+ * (it just cannot be trusted — that is the server's job), which is enough
+ * to know that the token is already dead.
+ */
+function tokenExpiresAt(token: string): number | null {
+  try {
+    const payload = token.split('.')[1]
+    if (!payload) return null
+    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=')
+    const claims = JSON.parse(atob(padded)) as { exp?: unknown }
+    return typeof claims.exp === 'number' ? claims.exp : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the token is already past its expiry. A token without an `exp`
+ * claim is left to the server to judge.
+ */
+function isExpired(token: string): boolean {
+  const exp = tokenExpiresAt(token)
+  if (exp === null) return false
+  return exp * 1000 <= Date.now()
+}
+
+let refreshRequest: Promise<string | null> | null = null
+let refreshBlockedUntil = 0
+
+/**
+ * Trade the refresh token for a new access token.
+ *
+ * The SSO client owns this dance — it signs the DPoP proof and stores the
+ * rotated refresh token — so the app asks it instead of reimplementing
+ * the protocol. Concurrent callers share one request, and a failed refresh
+ * is not retried for a minute, so a revoked refresh token cannot turn
+ * every call into a round trip to the SSO.
+ */
+function refreshAccessToken(): Promise<string | null> {
+  if (!refreshRequest) {
+    refreshRequest = doRefreshAccessToken().finally(() => {
+      refreshRequest = null
+    })
+  }
+  return refreshRequest
+}
+
+async function doRefreshAccessToken(): Promise<string | null> {
+  if (Date.now() < refreshBlockedUntil) return null
+  try {
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
+    if (!refreshToken) return null
+    const { getSSOClientOrNull } = await import('@/ssoClientAccessor')
+    const client = getSSOClientOrNull()
+    if (!client) return null
+    const response = await client.refreshToken(refreshToken)
+    const token = response?.token
+    if (typeof token !== 'string' || token === '') {
+      refreshBlockedUntil = Date.now() + 60_000
+      return null
+    }
+    return token
+  } catch {
+    refreshBlockedUntil = Date.now() + 60_000
+    return null
+  }
+}
+
+/**
+ * Drops the dead access token. The refresh token stays: a transient
+ * failure must not cost the user a session that is still recoverable.
+ */
+function clearExpiredToken(): void {
+  try {
+    localStorage.removeItem(ACCESS_TOKEN_KEY)
+  } catch {
+    // Storage unavailable: the token cannot be used anyway.
+  }
 }
 
 function buildUrl(path: string): string {
@@ -110,8 +205,13 @@ function buildUrl(path: string): string {
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = readAccessToken()
-  if (token) return { Authorization: `Bearer ${token}` }
-  // No session: fall back to guest flow.
+  if (token && !isExpired(token)) return { Authorization: `Bearer ${token}` }
+  // The stored token is expired (or there is none): a refresh token can
+  // still bring the session back, and the app must not send a token that
+  // the server is going to reject.
+  const refreshed = await refreshAccessToken()
+  if (refreshed) return { Authorization: `Bearer ${refreshed}` }
+  if (token) clearExpiredToken()
   await ensureGuestToken()
   return guestHeaders()
 }
@@ -120,7 +220,7 @@ async function doFetch(params: {
   url: string
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   data?: unknown
-}): Promise<unknown> {
+}, options: { retried?: boolean } = {}): Promise<unknown> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(await authHeaders()),
@@ -135,6 +235,17 @@ async function doFetch(params: {
     init.body = JSON.stringify(params.data)
   }
   const res = await fetch(buildUrl(params.url), init)
+  if (res.status === 401 && !options.retried) {
+    // The token may have expired between building the headers and getting
+    // the answer. Refresh once and replay the request; a second 401 is a
+    // real rejection and is reported as such.
+    //
+    // Replaying is safe because the 401 comes from the auth middleware,
+    // before the handler ran: the request never reached the write it was
+    // carrying.
+    const refreshed = await refreshAccessToken()
+    if (refreshed) return doFetch(params, { retried: true })
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     // H-5 / H-8 (pre-merge review): surface a structured error so the
