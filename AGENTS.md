@@ -279,10 +279,6 @@ Prefer Ionic layout utilities over custom CSS:
 - Popovers: `ion-popover` with `ion-content`
 - Do NOT use `<div>` with manual styles when an equivalent Ionic component exists
 
-## Commit Policy
-
-NEVER create git commits unless the user explicitly requests it. This overrides any skill or workflow that suggests committing as a final step.
-
 ## Ticket / Issue Policy
 
 NEVER create or edit GitHub tickets (or any external issue/ticket) without the user explicitly asking for it. Creating a ticket is a mutation an agent must never do on its own initiative — even when a finding, follow-up, or proposal seems obvious. If you think a ticket is warranted, propose it in the conversation and ask the user first; only create it after an explicit request. This also covers branch names derived from tickets: do not branch off a ticket that was not requested.
