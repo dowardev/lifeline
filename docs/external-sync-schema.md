@@ -146,3 +146,14 @@ backend tests (`back/tests/Feature/ExternalReminderCaptureTest.php`).
 - The frontend reads `due_at` as an ISO 8601 string
   (`front/src/composables/useExternalSync.ts`); the instant it denotes does
   not change, only the offset it is written with.
+- `GET /api/v1/external-events`, `GET /api/v1/external-tasks` and
+  `GET /api/v1/external-contacts` add a `source_id` field to every item: the
+  `calendar_sources.id` of the source that contributed it (before: only
+  `source_name`, which cannot tell two sources apart).
+  The settings modal shows what one calendar contributes
+  (`front/src/components/settings/SourceDataList.vue`), so the frontend
+  filters each listing by `source_id` and shows the items in the tab of
+  their own kind: imported events in "Calendarios", imported tasks in
+  "Tareas", imported contacts in "Contactos". There is no separate tab for
+  the imported data. The field is additive: `source_name` stays, and no
+  existing consumer changes behaviour.

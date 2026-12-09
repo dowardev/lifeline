@@ -115,5 +115,14 @@ export default {
       dueOn: "Vence",
       sourceBadge: "Origen",
     },
+    sourceData: {
+      eventsTitle: "Eventos importados",
+      tasksTitle: "Tareas importadas",
+      contactsTitle: "Contactos importados",
+      loading: "Cargando los datos de la fuente…",
+      loadError: "No se pudieron cargar los datos de esta fuente.",
+      empty: "Esta fuente todavía no aportó datos de este tipo. Sincronizala para verlos.",
+      dueOn: "Vence",
+    },
   },
 };
