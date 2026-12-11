@@ -9,6 +9,7 @@ export interface ExternalTaskDto {
   status?: string | null;
   due_at?: string | null;
   description?: string | null;
+  source_id?: number | null;
   source_name?: string | null;
   reminder_offsets_seconds?: number[] | null;
 }
@@ -19,6 +20,7 @@ export interface ExternalTask {
   status?: string;
   due_at?: string;
   description?: string;
+  sourceId?: number | null;
   sourceName: string;
   reminderOffsetsSeconds?: number[];
 }
@@ -47,6 +49,7 @@ function toViewItem(params: { dto: ExternalTaskDto }): ExternalTask {
     status: dto.status ?? undefined,
     due_at: dto.due_at ?? undefined,
     description: dto.description ?? undefined,
+    sourceId: dto.source_id ?? null,
     sourceName: dto.source_name ?? '',
     reminderOffsetsSeconds: normalizeOffsets({
       offsets: dto.reminder_offsets_seconds,

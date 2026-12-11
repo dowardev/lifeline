@@ -113,6 +113,12 @@
         @sync-collection="emit('sync-collection', $event)"
       />
 
+      <SourceDataList
+        v-if="activeSegment === 'calendarios'"
+        :source-id="connection.serverId"
+        kind="events"
+      />
+
       <CollectionList
         v-if="activeSegment === 'tareas'"
         :server-id="connection.serverId"
@@ -126,6 +132,12 @@
         @sync-collection="emit('sync-collection', $event)"
       />
 
+      <SourceDataList
+        v-if="activeSegment === 'tareas'"
+        :source-id="connection.serverId"
+        kind="tasks"
+      />
+
       <CollectionList
         v-if="activeSegment === 'contactos'"
         :server-id="connection.serverId"
@@ -137,6 +149,12 @@
         @toggle-subscription="emit('toggle-subscription', $event)"
         @toggle-hidden="emit('toggle-hidden', $event)"
         @sync-collection="emit('sync-collection', $event)"
+      />
+
+      <SourceDataList
+        v-if="activeSegment === 'contactos'"
+        :source-id="connection.serverId"
+        kind="contacts"
       />
     </ion-content>
   </ion-page>
@@ -175,6 +193,7 @@ import CollectionList from '@/components/settings/CollectionList.vue';
 import CaldavForm from '@/components/settings/forms/CaldavForm.vue';
 import GoogleOAuthForm from '@/components/settings/forms/GoogleOAuthForm.vue';
 import IcsUrlForm from '@/components/settings/forms/IcsUrlForm.vue';
+import SourceDataList from '@/components/settings/SourceDataList.vue';
 
 // 4. Interface and types imports
 import type {
@@ -299,3 +318,15 @@ function onRefresh(params: { kind: CollectionKind }): void {
   emit('refresh');
 }
 </script>
+
+<style scoped>
+/*
+ * Four tabs in this modal. Ionic gives every segment button the same
+ * width, so the padding is kept tight: with a wider padding the labels
+ * of the longer tabs ("Contactos") do not fit and get ellipsized.
+ */
+ion-segment-button {
+  --padding-start: 4px;
+  --padding-end: 4px;
+}
+</style>

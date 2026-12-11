@@ -187,6 +187,17 @@ format, and a feed that carries them keeps ignoring them.
 
 ## Client-visible API changes
 
+- `GET /api/v1/external-events`, `GET /api/v1/external-tasks` and
+  `GET /api/v1/external-contacts` add a `source_id` field to every item: the
+  `calendar_sources.id` of the source that contributed it (before: only
+  `source_name`, which cannot tell two sources apart).
+  The settings modal shows what one calendar contributes
+  (`front/src/components/settings/SourceDataList.vue`), so the frontend
+  filters each listing by `source_id` and shows the items in the tab of
+  their own kind: imported events in "Calendarios", imported tasks in
+  "Tareas", imported contacts in "Contactos". There is no separate tab for
+  the imported data. The field is additive: `source_name` stays, and no
+  existing consumer changes behaviour.
 - `GET /api/v1/external-tasks` returns `due_at` with the offset of the
   task's own zone (before: the offset of the application timezone) and adds a
   `time_zone` field.

@@ -10,6 +10,7 @@ export interface ExternalEventDto {
   date_end?: string | null;
   time_zone?: string | null;
   description?: string | null;
+  source_id?: number | null;
   source_name?: string | null;
   source_color?: string | null;
   reminder_offsets_seconds?: number[] | null;
@@ -21,6 +22,7 @@ export interface ExternalCalendarEvent {
   date_start?: string;
   date_end?: string;
   description?: string;
+  sourceId?: number | null;
   sourceName: string;
   sourceColor: string;
   reminderOffsetsSeconds?: number[];
@@ -48,6 +50,7 @@ function toViewItem(params: { dto: ExternalEventDto }): ExternalCalendarEvent {
     date_start: dto.date_start ?? undefined,
     date_end: dto.date_end ?? undefined,
     description: dto.description ?? undefined,
+    sourceId: dto.source_id ?? null,
     sourceName: dto.source_name ?? '',
     sourceColor: dto.source_color ?? '#3880ff',
     reminderOffsetsSeconds: normalizeOffsets({

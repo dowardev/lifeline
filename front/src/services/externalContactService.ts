@@ -8,6 +8,7 @@ export interface ExternalContactDto {
   display_name?: string | null;
   email?: string | null;
   phone?: string | null;
+  source_id?: number | null;
   source_name?: string | null;
 }
 
@@ -17,6 +18,7 @@ export interface ExternalContact {
   displayName: string;
   email: string;
   phone: string;
+  sourceId?: number | null;
   sourceName: string;
 }
 
@@ -38,6 +40,7 @@ function toViewItem(params: { dto: ExternalContactDto }): ExternalContact {
     displayName: dto.display_name ?? '',
     email: dto.email ?? '',
     phone: dto.phone ?? '',
+    sourceId: dto.source_id ?? null,
     sourceName: dto.source_name ?? '',
   };
 }

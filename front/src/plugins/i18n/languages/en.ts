@@ -116,5 +116,14 @@ export default {
       dueOn: "Due",
       sourceBadge: "Source",
     },
+    sourceData: {
+      eventsTitle: "Imported events",
+      tasksTitle: "Imported tasks",
+      contactsTitle: "Imported contacts",
+      loading: "Loading the data of this source…",
+      loadError: "Could not load the data of this source.",
+      empty: "This source has not contributed any data of this kind yet. Sync it to see it.",
+      dueOn: "Due",
+    },
   },
 };

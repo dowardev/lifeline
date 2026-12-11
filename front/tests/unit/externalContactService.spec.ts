@@ -35,7 +35,7 @@ beforeEach(() => {
 })
 
 describe('externalContactService.listExternalContacts (LBDS-271)', () => {
-  test('maps display_name / email / phone / source_name and namespaces the key', async () => {
+  test('maps display_name / email / phone / source_id / source_name and namespaces the key', async () => {
     state.apiContacts = [
       {
         id: 7,
@@ -54,8 +54,25 @@ describe('externalContactService.listExternalContacts (LBDS-271)', () => {
       displayName: 'Juan Pérez',
       email: 'juan@example.com',
       phone: '+34 600 123 456',
+      sourceId: null,
       sourceName: 'Google Contacts',
     })
+  })
+
+  test('maps the source_id of the payload to sourceId, so a source can be told apart', async () => {
+    state.apiContacts = [
+      {
+        id: 11,
+        display_name: 'Ana',
+        email: 'ana@example.com',
+        phone: '',
+        source_id: 59,
+        source_name: 'Días festivos',
+      },
+    ]
+
+    const contacts = await externalContactService.listExternalContacts()
+    expect(contacts[0].sourceId).toBe(59)
   })
 
   test('replaces missing fields with empty strings so the UI never has to guard each one', async () => {
@@ -68,6 +85,7 @@ describe('externalContactService.listExternalContacts (LBDS-271)', () => {
       displayName: '',
       email: '',
       phone: '',
+      sourceId: null,
       sourceName: '',
     })
   })

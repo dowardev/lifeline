@@ -52,6 +52,10 @@ class ExternalEventController extends Controller
                 'date_end' => $e->date_end?->toIso8601String(),
                 'time_zone' => $e->time_zone,
                 'description' => $e->description,
+                // Which source contributed this item. The settings modal
+                // shows what one calendar contributes, and a name alone
+                // cannot tell two sources apart.
+                'source_id' => $e->calendar_source_id,
                 'source_name' => $e->source?->name,
                 'source_color' => $e->source?->color ?? '#3880ff',
                 'reminder_offsets_seconds' => $e->reminder_offsets_seconds ?? [],
@@ -78,6 +82,7 @@ class ExternalEventController extends Controller
                 'display_name' => $c->display_name,
                 'email' => $c->email,
                 'phone' => $c->phone,
+                'source_id' => $c->calendar_source_id,
                 'source_name' => $c->source?->name,
             ]),
         ]);
@@ -103,6 +108,7 @@ class ExternalEventController extends Controller
                 'due_at' => $item->dueAtInTimezone()?->toIso8601String(),
                 'time_zone' => $item->time_zone ?: config('app.timezone'),
                 'description' => $item->description,
+                'source_id' => $item->calendar_source_id,
                 'source_name' => $item->source?->name,
                 'reminder_offsets_seconds' => $item->reminder_offsets_seconds ?? [],
                 'reminders' => ReminderOffsets::codesForSeconds($item->reminder_offsets_seconds ?? []),
