@@ -187,15 +187,6 @@ format, and a feed that carries them keeps ignoring them.
 
 ## Client-visible API changes
 
-- `GET /api/v1/external-tasks` returns `due_at` with the offset of the
-  task's own zone (before: the offset of the application timezone) and adds a
-  `time_zone` field.
-- The frontend reads `due_at` as an ISO 8601 string
-  (`front/src/composables/useExternalSync.ts`); the instant it denotes does
-  not change, only the offset it is written with.
-- `POST /api/v1/calendar-sources/test` adds `task_count` next to
-  `event_count`, and answers `200` for a feed that carries tasks and no
-  events (before: `422`).
 - `GET /api/v1/external-events`, `GET /api/v1/external-tasks` and
   `GET /api/v1/external-contacts` add a `source_id` field to every item: the
   `calendar_sources.id` of the source that contributed it (before: only
@@ -207,3 +198,12 @@ format, and a feed that carries them keeps ignoring them.
   "Tareas", imported contacts in "Contactos". There is no separate tab for
   the imported data. The field is additive: `source_name` stays, and no
   existing consumer changes behaviour.
+- `GET /api/v1/external-tasks` returns `due_at` with the offset of the
+  task's own zone (before: the offset of the application timezone) and adds a
+  `time_zone` field.
+- The frontend reads `due_at` as an ISO 8601 string
+  (`front/src/composables/useExternalSync.ts`); the instant it denotes does
+  not change, only the offset it is written with.
+- `POST /api/v1/calendar-sources/test` adds `task_count` next to
+  `event_count`, and answers `200` for a feed that carries tasks and no
+  events (before: `422`).
