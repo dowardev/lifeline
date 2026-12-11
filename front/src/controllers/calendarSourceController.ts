@@ -12,6 +12,8 @@ export interface ConnectionTestOutcome {
   kind: 'connection' | 'auth';
   message: string;
   detail?: string;
+  eventCount?: number;
+  taskCount?: number;
 }
 
 interface HttpError {
@@ -68,11 +70,15 @@ export class CalendarSourceController {
         username,
         password,
       });
-      if (typeof result.event_count === 'number') {
+      if (typeof result.event_count === 'number' || typeof result.task_count === 'number') {
+        const eventCount = result.event_count ?? 0;
+        const taskCount = result.task_count ?? 0;
         return {
           ok: true,
           kind: 'connection',
-          message: `Conexión verificada — ${result.event_count} eventos`,
+          message: `Conexión verificada — ${eventCount} eventos · ${taskCount} tareas`,
+          eventCount,
+          taskCount,
         };
       }
       return { ok: true, kind: 'connection', message: 'Conexión verificada' };

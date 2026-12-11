@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Sabre\VObject\Component\VCalendar;
 use Sabre\VObject\Component\VEvent;
+use Sabre\VObject\Component\VTodo;
 use Sabre\VObject\Reader;
 
 class CalendarSyncService
@@ -26,6 +27,7 @@ class CalendarSyncService
     {
         $stats = ['upserted' => 0, 'pruned' => 0];
         $seen = [];
+        $icsTaskSeen = null;
         $confirmed = [];
         $skipped = [];
 
@@ -49,7 +51,11 @@ class CalendarSyncService
                 }
             } elseif ($source->type === 'ics') {
                 try {
-                    $seen[null] = $this->syncIcs($source, $url, $stats);
+                    $ics = $this->syncIcs($source, $url, $stats);
+                    $seen[null] = $ics['events'];
+                    // A feed carries events and tasks side by side: each kind
+                    // is pruned against the uids of its own kind.
+                    $icsTaskSeen = $ics['tasks'];
                     $confirmed[] = null;
                 } catch (\Exception $e) {
                     $skipped['ics'] = $e->getMessage();
@@ -78,7 +84,9 @@ class CalendarSyncService
 
             $stats['pruned'] = $this->pruneUnseen($source, $seen, $confirmed);
             $stats['pruned'] += $this->pruneUnseenFor(ExternalContact::class, $source, $seen, $confirmed);
-            $stats['pruned'] += $this->pruneUnseenFor(ExternalTask::class, $source, $seen, $confirmed);
+            $stats['pruned'] += $source->type === 'ics'
+                ? $this->pruneUnseenIcsTasks($source, $icsTaskSeen ?? [], $confirmed)
+                : $this->pruneUnseenFor(ExternalTask::class, $source, $seen, $confirmed);
             $source->last_synced_at = now();
             $source->last_error = null;
             $source->save();
@@ -145,19 +153,36 @@ class CalendarSyncService
         return $seen;
     }
 
+    /**
+     * @return array{events: list<string>, tasks: list<string>} the uids seen
+     *                                                          in the feed, per kind
+     */
     private function syncIcs(CalendarSource $source, string $url, array &$stats): array
     {
         $this->assertPublicHttpUrl($url);
         $body = $this->httpClient()->get($url)->getBody()->getContents();
         $vcalendar = Reader::read($body);
-        $seen = [];
+
+        // The tasks are read from the feed as it was parsed: expand() keeps
+        // only VEVENT components, so reading VTODO afterwards would find
+        // nothing.
+        $tasks = [];
+        foreach ($vcalendar->VTODO ?? [] as $todo) {
+            $uid = $this->upsertTodo($source, null, $todo, $stats);
+            if ($uid === null) {
+                continue;
+            }
+            $tasks[] = $uid;
+        }
+
+        $events = [];
         foreach ($this->expand($vcalendar) as $event) {
             $uid = $this->instanceUid($event);
-            $seen[] = $uid;
+            $events[] = $uid;
             $this->upsert($source, null, $uid, $event, $stats);
         }
 
-        return $seen;
+        return ['events' => $events, 'tasks' => $tasks];
     }
 
     private function syncCaldavCollection(
@@ -363,45 +388,11 @@ class CalendarSyncService
                 continue;
             }
             foreach ($vcalendar->VTODO ?? [] as $todo) {
-                $uid = trim((string) ($todo->UID ?? ''));
-                if ($uid === '') {
+                $uid = $this->upsertTodo($source, $collectionHref, $todo, $stats);
+                if ($uid === null) {
                     continue;
                 }
                 $seen[] = $uid;
-                $start = null;
-                if (isset($todo->DTSTART)) {
-                    try {
-                        $start = $todo->DTSTART->getDateTime();
-                    } catch (\Exception $e) {
-                        $start = null;
-                    }
-                }
-                $due = null;
-                if (isset($todo->DUE)) {
-                    try {
-                        $due = $todo->DUE->getDateTime();
-                    } catch (\Exception $e) {
-                        $due = null;
-                    }
-                }
-                [$dueAt, $dueTimeZone] = $this->dueParts($due);
-                ExternalTask::updateOrCreate(
-                    [
-                        'calendar_source_id' => $source->id,
-                        'collection_href' => $collectionHref,
-                        'external_uid' => $uid,
-                    ],
-                    [
-                        'sso_sub' => $source->sso_sub,
-                        'title' => trim((string) ($todo->SUMMARY ?? '(sin título)')),
-                        'status' => isset($todo->STATUS) ? trim((string) $todo->STATUS) : null,
-                        'due_at' => $dueAt,
-                        'time_zone' => $dueTimeZone,
-                        'description' => isset($todo->DESCRIPTION) ? trim((string) $todo->DESCRIPTION) : null,
-                        'reminder_offsets_seconds' => ExternalReminderParser::forVTodo($todo, $start, $due),
-                    ]
-                );
-                $stats['upserted']++;
             }
         }
 
@@ -528,6 +519,24 @@ class CalendarSyncService
         return $pruned;
     }
 
+    /**
+     * Prune the tasks of an ICS feed. Their rows carry no collection, and
+     * pruneUnseenFor() compares the keys of the seen map with in_array():
+     * PHP stores the null collection key as an empty string, so a feed would
+     * never look confirmed there.
+     */
+    private function pruneUnseenIcsTasks(CalendarSource $source, array $seen, array $confirmed): int
+    {
+        if (! in_array(null, $confirmed, true)) {
+            return 0;
+        }
+
+        return ExternalTask::where('calendar_source_id', $source->id)
+            ->whereNull('collection_href')
+            ->whereNotIn('external_uid', $seen)
+            ->delete();
+    }
+
     private function pruneUnseen(CalendarSource $source, array $seenByCollection, array $confirmed): int
     {
         $pruned = 0;
@@ -551,6 +560,61 @@ class CalendarSyncService
         }
 
         return $pruned;
+    }
+
+    /**
+     * Store one VTODO as an external task and return its uid, or null when
+     * the component carries none. Shared by the CalDAV and the ICS branch:
+     * both doors lead to the same task, so both map it the same way.
+     */
+    private function upsertTodo(
+        CalendarSource $source,
+        ?string $collectionHref,
+        VTodo $todo,
+        array &$stats
+    ): ?string {
+        $uid = trim((string) ($todo->UID ?? ''));
+        if ($uid === '') {
+            return null;
+        }
+
+        $start = null;
+        if (isset($todo->DTSTART)) {
+            try {
+                $start = $todo->DTSTART->getDateTime();
+            } catch (\Exception $e) {
+                $start = null;
+            }
+        }
+        $due = null;
+        if (isset($todo->DUE)) {
+            try {
+                $due = $todo->DUE->getDateTime();
+            } catch (\Exception $e) {
+                $due = null;
+            }
+        }
+        [$dueAt, $dueTimeZone] = $this->dueParts($due);
+
+        ExternalTask::updateOrCreate(
+            [
+                'calendar_source_id' => $source->id,
+                'collection_href' => $collectionHref,
+                'external_uid' => $uid,
+            ],
+            [
+                'sso_sub' => $source->sso_sub,
+                'title' => trim((string) ($todo->SUMMARY ?? '(sin título)')),
+                'status' => isset($todo->STATUS) ? trim((string) $todo->STATUS) : null,
+                'due_at' => $dueAt,
+                'time_zone' => $dueTimeZone,
+                'description' => isset($todo->DESCRIPTION) ? trim((string) $todo->DESCRIPTION) : null,
+                'reminder_offsets_seconds' => ExternalReminderParser::forVTodo($todo, $start, $due),
+            ]
+        );
+        $stats['upserted']++;
+
+        return $uid;
     }
 
     private function upsert(
