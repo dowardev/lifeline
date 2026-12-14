@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "64929710d09a0cc0ccc21f527d0a8af2",
+    "content-hash": "b0ad86b7e6be87fc8bb1441b00482c1a",
     "packages": [
         {
             "name": "brick/math",
@@ -532,11 +532,11 @@
         },
         {
             "name": "dowardev/sso-server",
-            "version": "0.1.1",
+            "version": "0.2.1",
             "dist": {
                 "type": "path",
                 "url": "../../sso/packages/sso-server",
-                "reference": "3dab1dda0605a11d3ff9f31459c666c45e96978f"
+                "reference": "289950de1e2ec09a5a0af2adf11d217943f8745d"
             },
             "require": {
                 "laravel/framework": "^11.0 || ^12.0 || ^13.0",
@@ -545,7 +545,7 @@
                 "php": "^8.2"
             },
             "require-dev": {
-                "laravel/pint": "^1.30",
+                "laravel/pint": "^1.32.2",
                 "orchestra/testbench": "^9.0",
                 "phpunit/phpunit": "^11.0"
             },
@@ -8839,5 +8839,5 @@
         "php": "^8.3"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }
