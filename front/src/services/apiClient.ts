@@ -20,6 +20,11 @@
  * before it is sent, and a 401 refreshes the session and replays the
  * request once. Without that, every call of a session left open for more
  * than an hour answered 401 and the user saw nothing but errors.
+ *
+ * The SSO also binds the token to the browser's DPoP key (`cnf.jkt`). A
+ * bound token that arrives without a proof is refused by the backend
+ * ("DPoP proof requerido for this token"), so every authenticated request
+ * carries a proof signed over that request.
  */
 
 const API_BASE_URL =
@@ -33,6 +38,18 @@ const GUEST_TOKEN_KEY = 'lifeline_guest_token'
 // SSO), so it has to know where the client keeps it.
 const ACCESS_TOKEN_KEY = '@dowardev/sso-client:token'
 const REFRESH_TOKEN_KEY = '@dowardev/sso-client:refresh-token'
+
+/**
+ * The part of the SSO client's DPoP service the app needs: a signer that
+ * takes the HTTP method, the URI and the access token.
+ */
+type DpopSigner = {
+  createDpopProof: (
+    htm: string,
+    htu: string,
+    accessToken?: string,
+  ) => Promise<string>
+}
 
 function getGuestId(): string {
   try {
@@ -203,17 +220,88 @@ function buildUrl(path: string): string {
   return `${API_BASE_URL.replace(/\/$/, '')}/${path.replace(/^\//, '')}`
 }
 
-async function authHeaders(): Promise<Record<string, string>> {
+/**
+ * The headers to send, plus the token they carry. The token comes back
+ * because the DPoP proof has to be signed over the very same token that
+ * travels in the `Authorization` header.
+ */
+async function authHeaders(): Promise<{
+  headers: Record<string, string>
+  token: string | null
+}> {
   const token = readAccessToken()
-  if (token && !isExpired(token)) return { Authorization: `Bearer ${token}` }
+  if (token && !isExpired(token)) {
+    return { headers: { Authorization: `Bearer ${token}` }, token }
+  }
   // The stored token is expired (or there is none): a refresh token can
   // still bring the session back, and the app must not send a token that
   // the server is going to reject.
   const refreshed = await refreshAccessToken()
-  if (refreshed) return { Authorization: `Bearer ${refreshed}` }
+  if (refreshed) {
+    return { headers: { Authorization: `Bearer ${refreshed}` }, token: refreshed }
+  }
   if (token) clearExpiredToken()
   await ensureGuestToken()
-  return guestHeaders()
+  return { headers: guestHeaders(), token: null }
+}
+
+/**
+ * The `htu` the LifeLine backend recomputes is
+ * `scheme://host + baseUrl + pathInfo`: the query string is not part of
+ * it. The proof therefore has to be signed over the path alone, or the
+ * backend compares it against a different URI and refuses the request.
+ */
+function proofUri(url: string): string {
+  try {
+    const parsed = new URL(url, 'http://localhost')
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return url.split('?')[0]
+  }
+}
+
+/**
+ * The SSO client owns the DPoP key pair and keeps the service private:
+ * the package exposes no signer for a third-party origin, and the app
+ * needs one because the SSO binds the token to that key. The cast is
+ * narrow and it fails soft: if the package ever renames the field, the
+ * app falls back to the previous behaviour (a request without a proof)
+ * instead of breaking the session.
+ */
+function dpopSigner(client: unknown): DpopSigner | null {
+  const service = (client as { dpopService?: unknown } | null)?.dpopService
+  if (!service || typeof (service as DpopSigner).createDpopProof !== 'function') {
+    return null
+  }
+  return service as DpopSigner
+}
+
+/**
+ * Sign the proof for one request. A missing client, a missing key pair
+ * or a signing failure yields no proof: the request then travels without
+ * one and the backend answers 401, which is the behaviour the app had
+ * before the proof was added.
+ */
+async function createDpopProof(params: {
+  method: string
+  url: string
+  token: string | null
+}): Promise<string | null> {
+  if (!params.token) return null
+  try {
+    const { getSSOClientOrNull } = await import('@/ssoClientAccessor')
+    const client = getSSOClientOrNull()
+    if (!client) return null
+    const signer = dpopSigner(client)
+    if (!signer) return null
+    return await signer.createDpopProof(
+      params.method.toUpperCase(),
+      proofUri(params.url),
+      params.token,
+    )
+  } catch {
+    return null
+  }
 }
 
 async function doFetch(params: {
@@ -221,11 +309,20 @@ async function doFetch(params: {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   data?: unknown
 }, options: { retried?: boolean } = {}): Promise<unknown> {
+  const url = buildUrl(params.url)
+  const auth = await authHeaders()
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(await authHeaders()),
+    ...auth.headers,
   }
   if (params.data !== undefined) headers['Content-Type'] = 'application/json'
+
+  const proof = await createDpopProof({
+    method: params.method,
+    url,
+    token: auth.token,
+  })
+  if (proof) headers['DPoP'] = proof
 
   const init: RequestInit = {
     method: params.method,
@@ -234,7 +331,7 @@ async function doFetch(params: {
   if (params.data !== undefined && params.method !== 'GET') {
     init.body = JSON.stringify(params.data)
   }
-  const res = await fetch(buildUrl(params.url), init)
+  const res = await fetch(url, init)
   if (res.status === 401 && !options.retried) {
     // The token may have expired between building the headers and getting
     // the answer. Refresh once and replay the request; a second 401 is a

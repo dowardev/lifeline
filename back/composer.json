@@ -10,7 +10,7 @@
     "require": {
         "php": "^8.3",
         "doctrine/dbal": "^4.4",
-        "dowardev/sso-server": "^0.1",
+        "dowardev/sso-server": "^0.2",
         "guzzlehttp/guzzle": "^7.6",
         "laravel/framework": "^13.0",
         "laravel/tinker": "^3.0",
