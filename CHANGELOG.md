@@ -132,6 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **back:** Guest identity can no longer be assumed by sending another guest's raw UUID in `X-Guest-Id` (unsigned values resolve to a fresh guest; login-time source adoption requires the signed token or the encrypted cookie) — LBDS-230
+- **root:** The known advisories of the dependencies are now watched every day: a scheduled job reads the committed lockfiles — the npm tree of the frontend, the npm tree of the backend and the Composer tree of the backend — and fails when one of them carries an advisory or when the audit cannot complete, so the notification arrives before a vulnerable package reaches a release. It opens no pull request and changes no version. The advisories that are already known are still open, so the first runs fail until they are drained.
 
 ### Added
 - **front/back:** Contacts and task lists sync for CalDAV (CardDAV address books, VTODO task lists) and Google (People API, Tasks API), with subscribe/hidden toggles and the same destructive-prune guards as events — LBDS-266
