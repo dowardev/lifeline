@@ -1,23 +1,65 @@
-## Checklist
+<!--
+How to use this template
+- Fill the headings below and delete the ones that do not apply to your change.
+- Put the commands you actually ran under ## Verification, with their outcome.
+- Keep the pull request in draft until the required checks are green and the review is done.
+- The title is the squash commit message: <type>(<scope>): <description>
 
-### Qué cambió
+Repo facts
+- Pieces: `back/` (Laravel), `front/` (Vue)
+- Checks that must be green: backend_lint, frontend_lint, backend_test, frontend_test, frontend_typecheck, frontend_e2e_test
+- Changelog: root `CHANGELOG.md` is the index; the detail lives in `back/CHANGELOG.md` and `front/CHANGELOG.md`
+-->
 
-- [ ] Alcance: backend / frontend / ambos
+<!-- Closes #N, or Refs #N when this pull request covers only part of the issue. -->
+<!-- Stacked on #N — keep this line only when this pull request is the second slice of a stack. -->
 
-### Contrato
+## What
 
-- [ ] Si el cambio altera un **contrato** (invariante, forma de la API, un
-      mensaje, un formato de config), actualicé el doc durable en `docs/` **en
-      este mismo PR**.
-      Los docs durables son los que un humano tiene que respetar para no
-      romper el comportamiento; la bitácora del agente (`odd/`) no se versiona
-      y no cuenta como documentación.
+<!-- What changes, in the user's terms. Two or three lines. -->
 
-### Verificación
+## Why
 
-- [ ] Corrí los checks del área tocada (lint + tests).
-- [ ] Si toqué la migración o el esquema, verifiqué el up **y** el down.
+<!-- The problem, the decision, or the constraint that forced this.
+     If the pull request is a fix, name the symptom and its cause. -->
 
-### Notas
+## Contract
 
--
+<!-- Only when a contract changes: API shape, event names, payload fields,
+     CLI flags, config keys, DB columns. Name the before and the after.
+     Delete this section when nothing contractual changes. -->
+
+## Change
+
+<!-- Grouped by piece or by area. Name the user-visible effect.
+     Mention deleted files explicitly. -->
+
+## Risks and rollback
+
+<!-- What can break, who would notice, and how to revert.
+     "None: docs only" is a valid answer. -->
+
+## How to review
+
+<!-- The order to read the diff, and where to look.
+     Name the base branch when the pull request is stacked. -->
+
+## Verification
+
+<!-- The commands you actually ran, and their outcome. Paste the real output. -->
+
+- [ ] `pnpm -C front run lint:check` → clean
+- [ ] `pnpm -C front run typecheck` → clean (vue-tsc --noEmit)
+- [ ] `pnpm -C front run test:unit` → passed
+- [ ] `pnpm -C front run test:e2e` → passed
+- [ ] `php artisan test` (in `back/`) → passed
+- [ ] Required checks green: backend_lint, frontend_lint, backend_test, frontend_test, frontend_typecheck, frontend_e2e_test
+
+## Changelog
+
+- [ ] Entry added under `## [Unreleased]` → `### <Added|Changed|Fixed|Security>`
+      <!-- root `CHANGELOG.md` is the index; the detail lives in `back/CHANGELOG.md` and `front/CHANGELOG.md` -->
+
+## Notes
+
+<!-- Follow-ups, out-of-scope items, deferred decisions. -->
